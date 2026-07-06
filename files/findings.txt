@@ -1,0 +1,223 @@
+========================================================================
+CodeAlpha Secure Coding Review — Static Analysis Report
+Task 3 · Java Security Audit
+========================================================================
+Source File : ../vulnerable/UserController.java
+Generated   : 2026-06-16 04:01:59
+Total Findings: 10
+
+------------------------------------------------------------------------
+[V-01] SQL Injection via String Concatenation
+Severity   : CRITICAL
+CWE        : CWE-89
+OWASP      : A03:2021 – Injection
+Line       : 49
+Snippet    : String query = "SELECT * FROM users WHERE username = '" + username +
+
+Description:
+  User-supplied input is concatenated directly into SQL queries using string concatenation and Statement (not PreparedStatement). An attacker can inject arbitrary SQL syntax to bypass authentication, dump data, modify records, or drop tables.
+
+Impact:
+  Complete database compromise. Authentication bypass. Data exfiltration. Data destruction. Potential server-side command execution via xp_cmdshell.
+
+Remediation:
+  Replace Statement with PreparedStatement and use positional parameters (?). Never concatenate user input into SQL strings. Use an ORM (Hibernate, JPA) or query builder as an additional layer.
+
+References:
+  - https://owasp.org/www-community/attacks/SQL_Injection
+  - https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html
+  - https://cwe.mitre.org/data/definitions/89.html
+
+------------------------------------------------------------------------
+[V-02] Hardcoded Credentials in Source Code
+Severity   : CRITICAL
+CWE        : CWE-798
+OWASP      : A07:2021 – Identification and Authentication Failures
+Line       : 36
+Snippet    : private static final String DB_USER     = "root";
+
+Description:
+  Database credentials (username and password) are hardcoded as string literals in the source file. Anyone with read access to the repository, build artefact, or decompiled bytecode can extract these credentials.
+
+Impact:
+  Full database access with the hardcoded credentials. Credentials cannot be rotated without a code change and redeployment. Leaked via version control history even if later removed.
+
+Remediation:
+  Load credentials from environment variables (System.getenv()), a secrets manager (AWS Secrets Manager, HashiCorp Vault), or an encrypted properties file outside the repository. Never commit credentials to source control.
+
+References:
+  - https://cwe.mitre.org/data/definitions/798.html
+  - https://owasp.org/www-project-top-ten/2021/A07_2021-Identification_and_Authentication_Failures
+
+------------------------------------------------------------------------
+[V-03] Plaintext Password Storage
+Severity   : CRITICAL
+CWE        : CWE-256
+OWASP      : A02:2021 – Cryptographic Failures
+Line       : 70
+Snippet    : String query = "INSERT INTO users (username, password) VALUES ('" +
+
+Description:
+  Passwords are inserted into the database as plain text strings. A database breach immediately exposes every user's actual password. These passwords may be reused on other services.
+
+Impact:
+  Complete exposure of all user passwords in the event of a database breach. Credential stuffing attacks against other services. Regulatory penalties (GDPR, PCI-DSS).
+
+Remediation:
+  Hash passwords with BCrypt (work factor ≥12), Argon2id, or scrypt before storage. Never store, log, or transmit plaintext passwords. Use BCrypt.hashpw(password, BCrypt.gensalt(12)) and BCrypt.checkpw() for verification.
+
+References:
+  - https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
+  - https://cwe.mitre.org/data/definitions/256.html
+
+------------------------------------------------------------------------
+[V-06] Insecure Deserialization — Remote Code Execution Risk
+Severity   : CRITICAL
+CWE        : CWE-502
+OWASP      : A08:2021 – Software and Data Integrity Failures
+Line       : 130
+Snippet    : ObjectInputStream ois = new ObjectInputStream(is);
+
+Description:
+  Java's native ObjectInputStream is used to deserialize data received directly from the HTTP request body. An attacker can send a crafted serialized object (gadget chain) that executes arbitrary code on the server during deserialization — Remote Code Execution (RCE).
+
+Impact:
+  Remote Code Execution on the server. Full system compromise. Data exfiltration, ransomware deployment, pivoting to internal network. Exploited in real-world attacks against Apache Commons, WebLogic, Jenkins.
+
+Remediation:
+  Never deserialize untrusted data using Java's native serialization. Replace with JSON (Jackson with default typing NONE), XML (with XXE disabled), or Protocol Buffers. If serialization is unavoidable, use a serialization filter (ObjectInputFilter, JEP 290) to whitelist allowed classes.
+
+References:
+  - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+  - https://cwe.mitre.org/data/definitions/502.html
+  - https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html
+
+------------------------------------------------------------------------
+[V-04] Reflected Cross-Site Scripting (XSS)
+Severity   : HIGH
+CWE        : CWE-79
+OWASP      : A03:2021 – Injection
+Line       : 89
+Snippet    : String query = req.getParameter("q");   // raw user input
+
+Description:
+  User-supplied request parameters are written directly into the HTML response without HTML encoding. An attacker can inject a script tag that executes in the victim's browser, stealing session cookies or performing actions on the user's behalf.
+
+Impact:
+  Session hijacking via cookie theft. Account takeover. Defacement. Keylogging. Redirection to malicious sites. Drive-by malware installation.
+
+Remediation:
+  HTML-encode all user-controlled output using the OWASP Java Encoder library: Encode.forHtml(value). Set Content-Security-Policy response headers. Use a templating engine (Thymeleaf, FreeMarker) with auto-escaping enabled.
+
+References:
+  - https://owasp.org/www-community/attacks/xss/
+  - https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html
+  - https://github.com/OWASP/owasp-java-encoder
+
+------------------------------------------------------------------------
+[V-05] Path Traversal / Arbitrary File Read
+Severity   : HIGH
+CWE        : CWE-22
+OWASP      : A01:2021 – Broken Access Control
+Line       : 108
+Snippet    : File file = new File("/var/app/uploads/" + filename);
+
+Description:
+  The filename parameter is appended to a base directory path without validation or canonicalisation. An attacker can supply '../../../etc/passwd' to traverse outside the intended directory and read arbitrary server files.
+
+Impact:
+  Read of sensitive server files: /etc/passwd, /etc/shadow, application config files, private keys, environment files, source code. In write contexts: overwrite system files or upload web shells.
+
+Remediation:
+  Resolve the full path with Path.resolve().normalize() and verify it starts with the allowed base directory using Path.startsWith(). Whitelist allowed filenames using a strict regex. Reject any filename containing '..' or absolute path separators.
+
+References:
+  - https://owasp.org/www-community/attacks/Path_Traversal
+  - https://cwe.mitre.org/data/definitions/22.html
+
+------------------------------------------------------------------------
+[V-07] Sensitive Data Exposure in Logs
+Severity   : HIGH
+CWE        : CWE-532
+OWASP      : A02:2021 – Cryptographic Failures
+Line       : 45
+Snippet    : public String loginUser(String username, String password) throws Exception {
+
+Description:
+  User passwords are written to application logs via System.out.println(). Log files are often forwarded to centralised logging systems (ELK, Splunk), stored long-term, and accessible to operations staff who should not have access to plaintext passwords.
+
+Impact:
+  Plaintext password exposure to anyone with log access. Breach of least privilege. GDPR/PCI-DSS violation. Credential exposure if logs are stored in unencrypted log aggregation systems.
+
+Remediation:
+  Never log passwords, tokens, credit card numbers, SSNs, or other sensitive data. Log only non-sensitive identifiers (username, user ID). Use a structured logging framework (SLF4J + Logback) with log scrubbing. Implement log retention policies and access controls.
+
+References:
+  - https://cwe.mitre.org/data/definitions/532.html
+  - https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
+
+------------------------------------------------------------------------
+[V-09] Session Fixation — Session Not Regenerated After Login
+Severity   : HIGH
+CWE        : CWE-384
+OWASP      : A07:2021 – Identification and Authentication Failures
+Line       : 178
+Snippet    : HttpSession session = req.getSession(true);  // reuses existing session
+
+Description:
+  The session is obtained with getSession(true) without first invalidating the pre-authentication session. An attacker who knows or fixes a session ID before login can hijack the authenticated session after the victim logs in.
+
+Impact:
+  Complete account takeover without knowing credentials. Attacker gains full access to the victim's authenticated session, bypassing all authentication.
+
+Remediation:
+  Invalidate the existing session before authentication succeeds: session.invalidate(). Create a new session with req.getSession(true) after successful authentication. Set HttpOnly and Secure flags on the session cookie. Implement session timeout (setMaxInactiveInterval).
+
+References:
+  - https://owasp.org/www-community/attacks/Session_fixation
+  - https://cwe.mitre.org/data/definitions/384.html
+
+------------------------------------------------------------------------
+[V-10] Insecure Direct Object Reference (IDOR)
+Severity   : HIGH
+CWE        : CWE-639
+OWASP      : A01:2021 – Broken Access Control
+Line       : 148
+Snippet    : String query    = "SELECT * FROM users WHERE id = " + userId; // Also SQL injection
+
+Description:
+  The getUserById endpoint accepts a userId parameter and queries the database without verifying that the authenticated user is authorised to view that record. Any authenticated user can access any other user's data by changing the userId in the request.
+
+Impact:
+  Unauthorised access to all user records in the system. Exposure of PII, sensitive user data, and internal roles. Full horizontal privilege escalation across all accounts.
+
+Remediation:
+  Always verify authorisation before serving a resource: check that the requesting user's session userId matches the requested userId, or that the user has an administrative role. Implement a centralised authorisation service (Spring Security, Apache Shiro).
+
+References:
+  - https://owasp.org/www-community/attacks/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet
+  - https://cwe.mitre.org/data/definitions/639.html
+
+------------------------------------------------------------------------
+[V-08] Information Disclosure via Stack Trace in Response
+Severity   : MEDIUM
+CWE        : CWE-209
+OWASP      : A05:2021 – Security Misconfiguration
+Line       : 161
+Snippet    : e.printStackTrace(resp.getWriter());
+
+Description:
+  Exception stack traces are written directly to the HTTP response. Stack traces reveal internal class names, file paths, line numbers, database schema structure, and framework versions — valuable information for an attacker planning a targeted attack.
+
+Impact:
+  Information disclosure enabling targeted attacks. Reveals: internal package structure, DB schema, framework/library versions with known CVEs, server paths. Reduces attacker effort significantly.
+
+Remediation:
+  Log full exceptions server-side with a correlation ID. Return only a generic error message and the correlation ID to the client. Use resp.sendError(SC_INTERNAL_SERVER_ERROR, 'An error occurred'). Configure a global exception handler (ExceptionMapper, ErrorController).
+
+References:
+  - https://cwe.mitre.org/data/definitions/209.html
+  - https://owasp.org/www-project-web-security-testing-guide/
+
+========================================================================
+End of Report
